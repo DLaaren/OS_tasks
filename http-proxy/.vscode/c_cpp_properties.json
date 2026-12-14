@@ -1,0 +1,17 @@
+{
+    "configurations": [
+        {
+            "name": "Linux",
+            "includePath": [
+                "${workspaceFolder}/src"
+            ],
+            "defines": [
+                "_POSIX_C_SOURCE=200809L",
+                "_GNU_SOURCE"
+
+            ],
+            "cStandard": "c17"
+        }
+    ],
+    "version": 4
+}
