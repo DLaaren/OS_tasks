@@ -12,3 +12,5 @@ vgcore.*
 # Build leftovers
 *.d
 .deps/
+
+VitalyDyachenko/tests
