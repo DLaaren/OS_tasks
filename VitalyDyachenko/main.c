@@ -204,7 +204,9 @@ static void *handle_connection(void *arg) {
     int client_fd = targ->client_fd;
 
     char client_ip[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &targ->client_addr.sin_addr, client_ip, sizeof(client_ip));
+    if (!inet_ntop(AF_INET, &targ->client_addr.sin_addr, client_ip, sizeof(client_ip))) {
+        snprintf(client_ip, sizeof(client_ip), "unknown");
+    }
     int client_port = ntohs(targ->client_addr.sin_port);
     free(targ);
 
@@ -302,7 +304,10 @@ static void dispatch_client(int client_fd, struct sockaddr_in client_addr) {
         return;
     }
 
-    pthread_detach(tid);
+    rc = pthread_detach(tid);
+    if (rc != 0) {
+        fprintf(stderr, "pthread_detach: %s\n", strerror(rc));
+    }
 }
 
 static void accept_pending_clients(int listen_fd) {
