@@ -9,7 +9,9 @@ void parse_args(int argc, char **argv, config_t *cfg){
         int cmp_result = strcmp(argv[i], "--port");
 
         if (cmp_result == 0 && i + 1 < argc) {
-            cfg->port = atoi(argv[++i]);
+            const char *port_str = argv[i + 1];
+            cfg->port = atoi(port_str);
+            i++;
         } 
         else {
             fprintf(stderr, "usage: %s [--port N]\n", argv[0]);
@@ -61,7 +63,7 @@ int make_listen_socket(int port){
     return fd;
 }
 
-int accept_one(int listen_fd){
+int accept_one_connection(int listen_fd){
     struct sockaddr_in peer;
     socklen_t peer_len = sizeof(peer);
 
@@ -73,7 +75,7 @@ int accept_one(int listen_fd){
 
     char ip[INET_ADDRSTRLEN];
     inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
-    fprintf(stderr, "[stage2] connection from %s:%u\n",ip, (unsigned)ntohs(peer.sin_port));
+    fprintf(stderr, "connection from %s:%u\n",ip, (unsigned)ntohs(peer.sin_port));
 
     return client_fd;
 }
@@ -81,11 +83,11 @@ int accept_one(int listen_fd){
 void *client_thread(void *arg){
     int client_fd = (int)(intptr_t)arg;
 
-    fprintf(stderr, "[stage4] thread start fd=%d\n", client_fd);
+    fprintf(stderr, "thread start fd=%d\n", client_fd);
 
     handle_client(client_fd);
 
-    fprintf(stderr, "[stage4] thread end fd=%d\n", client_fd);
+    fprintf(stderr, "thread end fd=%d\n", client_fd);
     return NULL;
 }
 
@@ -101,10 +103,10 @@ int main(int argc, char **argv){
         return EXIT_FAILURE;
     }
 
-    fprintf(stderr, "[stage4] listening on port %d\n", cfg.port);
+    fprintf(stderr, "listening on port %d\n", cfg.port);
 
     while (1) {
-        int client_fd = accept_one(listen_fd);
+        int client_fd = accept_one_connection(listen_fd);
         if (client_fd == ERROR) {
             fprintf(stderr, "accept failed\n");
             continue;
@@ -113,14 +115,14 @@ int main(int argc, char **argv){
         pthread_t tid;
         int create_rc = pthread_create(&tid, NULL, client_thread, (void *)(intptr_t)client_fd);
         if (create_rc != 0) {
-            fprintf(stderr, "[stage4] pthread_create: %s\n", strerror(create_rc));
+            fprintf(stderr, "pthread_create: %s\n", strerror(create_rc));
             close(client_fd);
             continue;
         }
 
         int detach_rc = pthread_detach(tid);
         if (detach_rc != 0) {
-            fprintf(stderr, "[stage4] pthread_detach: %s\n", strerror(detach_rc));
+            fprintf(stderr, "pthread_detach: %s\n", strerror(detach_rc));
             exit(EXIT_FAILURE);
         }
     }

@@ -146,7 +146,7 @@ int read_request_head(int client_fd, http_request_t *req){
         return ERROR;
     }
 
-    fprintf(stderr, "[stage2] raw head (%zd bytes):\n%s\n---\n", head_len, buf);
+    fprintf(stderr, "raw head (%zd bytes):\n%s\n---\n", head_len, buf);
 
     char *line_end = strstr(buf, "\r\n");
     if (line_end == NULL) {
