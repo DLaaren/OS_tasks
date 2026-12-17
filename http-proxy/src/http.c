@@ -118,6 +118,12 @@ static bool connection_has(const http_message_t *message, const char *name)
     return false;
 }
 
+// Requests and responses both have this layout on the TCP byte stream:
+//   <start-line>\r\n
+//   <field-name>: <field-value>\r\n   (zero or more lines)
+//   \r\n                             (empty line ends the header section)
+//   <body bytes, if any>
+// Split the header section in place. start_line and fields[] point into buffer.
 static http_result_t parse_fields(http_message_t *message)
 {
     char *line = message->buffer;
@@ -159,6 +165,7 @@ static http_result_t parse_fields(http_message_t *message)
         }
         if (strcasecmp(line, "Content-Length") == 0)
         {
+            // Content-Length gives the body size in bytes. Repeated values must agree.
             size_t body_size;
             if (!parse_size(value, &body_size) ||
                 (message->has_body_size && message->body_size != body_size))
@@ -183,6 +190,7 @@ static http_result_t parse_fields(http_message_t *message)
 
 http_result_t http_read_message(int fd, http_message_t *message)
 {
+    // A previous read may have buffered the next status line after a 1xx response.
     size_t size = message->buffered_body;
     memmove(message->buffer, message->buffer + message->head_size, size);
     size_t scan = 0;
@@ -197,6 +205,7 @@ http_result_t http_read_message(int fd, http_message_t *message)
         {
             if (memcmp(message->buffer + scan, http_head_end, head_end_size) == 0)
             {
+                // head_size is the offset past the empty line. Keep any bytes after it.
                 message->head_size = scan + head_end_size;
                 message->buffered_body = size - message->head_size;
                 if (memchr(message->buffer, '\0', message->head_size) != NULL)
@@ -225,6 +234,8 @@ http_result_t http_read_message(int fd, http_message_t *message)
     }
 }
 
+// Split host[:port] or [IPv6][:port] for the upstream connection.
+// Keep the original authority for the outgoing Host header.
 static bool parse_authority(const char *authority, size_t size, http_request_t *request)
 {
     if (size == 0 || size >= sizeof(request->authority))
@@ -293,6 +304,7 @@ static bool parse_authority(const char *authority, size_t size, http_request_t *
     return true;
 }
 
+// An absolute HTTP URL supplies its own authority. A path or OPTIONS * uses Host.
 static bool parse_target(const char *target, const char *host, http_request_t *request)
 {
     for (const unsigned char *ch = (const unsigned char *)target; *ch != '\0'; ch++)
@@ -326,6 +338,9 @@ static bool parse_target(const char *target, const char *host, http_request_t *r
     return false;
 }
 
+// Request line: <method> SP <request-target> SP <HTTP-version>
+// Example: GET http://example.org:8080/search?q=cat HTTP/1.1
+// method and path normally point into buffer. The OPTIONS path can be the literal "*".
 http_result_t http_parse_request(http_message_t *message, http_request_t *request)
 {
     char *target = strchr(message->start_line, ' ');
@@ -380,6 +395,8 @@ http_result_t http_parse_request(http_message_t *message, http_request_t *reques
     return parse_target(target, host, request) ? HTTP_OK : HTTP_BAD_REQUEST;
 }
 
+// Status line: <HTTP-version> SP <3-digit status> [SP <reason-phrase>]
+// Example: HTTP/1.0 200 OK
 static int http_parse_response(const http_message_t *message)
 {
     const char *line = message->start_line;

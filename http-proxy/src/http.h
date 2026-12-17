@@ -55,13 +55,29 @@ typedef struct
     bool is_http_11;
 } http_request_t;
 
+// Reads and parses an HTTP start line and header fields in place.
+// Keeps any body bytes already read with the headers.
 http_result_t http_read_message(int fd, http_message_t *message);
+
+// Extracts the method, path and upstream destination from a parsed request.
 http_result_t http_parse_request(http_message_t *message, http_request_t *request);
+
+// Reads and parses the final HTTP response headers.
+// Skips interim responses and returns the final status, or -1 on failure.
 int http_read_response(int fd, http_message_t *message);
+
+// Sends the request line and headers to the origin as HTTP/1.0.
 int http_send_request(int fd, const http_message_t *message, const http_request_t *request);
+
+// Writes the response start line and headers as HTTP/1.0.
 int http_write_response(const tcp_writer_t *writer, const http_message_t *message);
+
+// Streams the response body from the origin to the writer.
+// Sends buffered bytes first and uses Content-Length or EOF to delimit the body.
 tcp_copy_result_t http_copy_response_body(int origin_fd, const tcp_writer_t *writer,
                                           const http_message_t *message);
+
+// Forwards a parsed response to the client, omitting the body when HTTP requires it.
 void http_relay_response(int origin_fd, int client_fd, const http_message_t *message,
                          int status, bool head_request);
 void http_send_error(int fd, http_result_t error);
