@@ -1,0 +1,40 @@
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  cppcoreguidelines-*,
+  performance-*,
+  portability-*,
+  misc-*,
+  readability-*,
+  llvm-include-order,
+  clang-diagnostic-*,
+
+  -cppcoreguidelines-avoid-magic-numbers,
+  -portability-avoid-pragma-once,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -bugprone-easily-swappable-parameters,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -readability-isolate-declaration,
+  -readability-math-missing-parentheses,
+  -readability-implicit-bool-conversion,
+  -cppcoreguidelines-macro-to-enum,
+  -performance-no-int-to-ptr,
+  -cppcoreguidelines-init-variables,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+
+WarningsAsErrors: '*'
+
+CheckOptions:
+  - key: cppcoreguidelines-owning-memory.LegacyResourceProducers
+    value: 'malloc;calloc'
+  - key: readability-identifier-length.MinimumVariableNameLength
+    value: 2
+  - key: readability-identifier-length.MinimumParameterNameLength
+    value: 2
+  - key: readability-magic-numbers.IgnoredIntegerValues
+    value: '0;1;2;3;4;10;100'
+  - key: misc-include-cleaner.IgnoreHeaders
+    value: 'asm-generic/.*;bits/.*;linux/.*;gnu/.*;errno\.h;sys/time\.h'
