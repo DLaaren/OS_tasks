@@ -16,6 +16,7 @@ typedef enum
 int cache_start(void);
 
 // Finds a reusable entry for the request or creates one for a new download.
+// The request strings are borrowed during the call and copied into the slot on insertion.
 // The caller owns a reference. A new entry also reserves one for the loader.
 cache_entry_t *cache_acquire(const char *host, uint16_t port, const char *path, bool *created);
 

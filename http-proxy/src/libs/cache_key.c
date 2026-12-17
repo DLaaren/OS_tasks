@@ -9,6 +9,12 @@
 #define FNV_OFFSET UINT64_C(14695981039346656037)
 #define FNV_PRIME UINT64_C(1099511628211)
 
+cache_key_t cache_key_make(const char *host, const char *path, uint16_t port)
+{
+    cache_key_t key = {.host = host, .path = path, .port = port};
+    return key;
+}
+
 static uint64_t hash_text(uint64_t hash, const char *text, bool fold_case)
 {
     for (; *text != '\0'; ++text)

@@ -140,10 +140,10 @@ static int init_entry(cache_entry_t *entry, uint32_t slot, const cache_key_t *ke
     entry->references = 0;
     entry->available = 0;
     entry->written = 0;
+
     memcpy(entry->host, key->host, host_size);
     memcpy(entry->path, key->path, path_size);
-    cache_key_t owned_key = {entry->host, entry->path, key->port};
-    entry->key = owned_key;
+    entry->key = cache_key_make(entry->host, entry->path, key->port);
     return 0;
 }
 
@@ -211,7 +211,7 @@ void cache_release(cache_entry_t *entry)
 
 cache_entry_t *cache_acquire(const char *host, uint16_t port, const char *path, bool *created)
 {
-    cache_key_t key = {host, path, port};
+    const cache_key_t key = cache_key_make(host, path, port);
     cache_entry_t *removed = NULL;
     *created = false;
     pthread_mutex_lock(&cache_index.mutex);
