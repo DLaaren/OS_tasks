@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <string.h>
 
 static int parse_port(const char *text)
 {
@@ -19,6 +21,28 @@ static int parse_port(const char *text)
     }
 
     return (int)port;
+}
+
+static void *handle_client(void *argument)
+{
+    int client_fd = *(int *)argument;
+    free(argument);
+
+    char buffer[4096];
+    ssize_t received;
+
+    do {
+        received = recv(client_fd, buffer, sizeof(buffer), 0);
+    } while (received == -1 && errno == EINTR);
+
+    if (received == -1) {
+        perror("recv");
+    } else {
+        printf("Client sent %zd bytes\n", received);
+    }
+
+    close(client_fd);
+    return NULL;
 }
 
 int main(int argc, char **argv)
@@ -74,6 +98,27 @@ int main(int argc, char **argv)
     printf("Listening on port %d\n", port);
     fflush(stdout);
 
+
+        pthread_attr_t thread_attributes;
+
+    int error = pthread_attr_init(&thread_attributes);
+    if (error != 0) {
+        fprintf(stderr, "pthread_attr_init: %s\n", strerror(error));
+        close(server_fd);
+        return EXIT_FAILURE;
+    }
+
+    error = pthread_attr_setdetachstate(
+        &thread_attributes, PTHREAD_CREATE_DETACHED
+    );
+    if (error != 0) {
+        fprintf(stderr, "pthread_attr_setdetachstate: %s\n",
+                strerror(error));
+        pthread_attr_destroy(&thread_attributes);
+        close(server_fd);
+        return EXIT_FAILURE;
+    }
+
     for (;;) {
         int client_fd = accept(server_fd, NULL, NULL);
 
@@ -83,11 +128,33 @@ int main(int argc, char **argv)
             }
 
             perror("accept");
+            pthread_attr_destroy(&thread_attributes);
             close(server_fd);
             return EXIT_FAILURE;
         }
 
-        puts("Client connected");
-        close(client_fd);
+                int *client_argument = malloc(sizeof(*client_argument));
+        if (client_argument == NULL) {
+            perror("malloc");
+            close(client_fd);
+            continue;
+        }
+
+        *client_argument = client_fd;
+
+        pthread_t thread;
+        error = pthread_create(
+            &thread, &thread_attributes,
+            handle_client, client_argument
+        );
+
+        if (error != 0) {
+            fprintf(stderr, "pthread_create: %s\n", strerror(error));
+            free(client_argument);
+            close(client_fd);
+            continue;
+        }
+
+        puts("Client handler started");
     }
 }
