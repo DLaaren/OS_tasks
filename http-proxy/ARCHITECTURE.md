@@ -41,6 +41,44 @@ flowchart TB
 - **Shared download.** The proxy caches eligible `200 OK` responses with a `Content-Length` of at most 64 MiB. Headers such as `Vary`, `Set-Cookie` or `Cache-Control` can rule out caching. The loader writes the prepared headers to an anonymous file and makes them available to readers. It then writes the body in chunks and publishes each chunk after the write completes. The dashed arrow shows the published byte count that limits what readers can read.
 - **Cache hit.** The client reads the file from the beginning with its own offset. If the download is still running, the client waits when it reaches the last published byte. A completed cache hit needs no connection to the origin.
 
+## Cache data structures
+
+**The cache key has three fields: host, port, and path (including the query string).**
+
+The proxy ignores case in the host and removes the first slash from the path. It compares the rest of the path and the query string exactly. Requests with different query strings use different cache entries.
+
+```mermaid
+flowchart TB
+    K["Cache key<br/>Host, port, path with query"]
+    D["Hash table"]
+    P["Slot pool<br/>Cache entry"]
+    B["Temporary file<br/>HTTP headers and body"]
+    K -->|Lookup| D
+    D -->|Slot index| P
+    P -->|File descriptor| B
+```
+
+### Dictionary
+
+The dictionary (`hash_table_t`) maps each key (`cache_key_t`) to a slot index. It uses **open addressing with linear probing**. Each bucket holds a 64-bit hash, a pointer to the full key and a slot index. The proxy checks the full key before using a match because different keys can have the same hash.
+
+The table starts with 16 buckets and doubles in size when an insertion would take it above 75% capacity. With well-distributed hashes and a fixed key length, lookup, insertion and removal take constant time on average.
+
+### Slot pool
+
+The pool (`slot_pool_t`) allocates space for 512 entries at startup. Each slot has a 32-bit index. Growing the dictionary only moves buckets. The entries stay in place, so readers can keep their pointers and wait on the same condition variable throughout a download.
+
+- **Free slots** form a stack. Taking the first slot and returning a slot both take constant time.
+- **Occupied slots** form a doubly linked list. The cleanup thread visits only occupied slots. The previous and next links let the proxy remove any known slot in constant time.
+
+Each `cache_entry_t` owns its key strings and tracks the file descriptor, download state, expiry time, reader and loader references, and the number of bytes ready to read. A shared mutex protects the index and published state. Threads release it before file or network I/O.
+
 ## Cache lifetime
 
-The index has 512 slots. A completed response is fresh for 60 seconds after the download finishes. The index checks freshness on each lookup. A background thread scans the pool every 30 seconds to remove expired entries with no active readers. Readers that already hold an entry can finish reading it before its slot is reused.
+The proxy stores each cached response in a separate temporary file. The file contains the HTTP headers and body. The operating system deletes it when the last file descriptor is closed.
+
+A completed response is fresh for 60 seconds after the download finishes. The index checks freshness on each lookup. A background thread scans the pool every 30 seconds to remove expired entries with no active readers. If a lookup finds an expired entry that still has readers, the proxy removes its key from the dictionary. A new download can use another slot while the old readers finish.
+
+## Event log
+
+The proxy logs requests, cache activity, downloads and errors to `stderr`.
