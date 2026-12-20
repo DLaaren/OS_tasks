@@ -562,6 +562,7 @@ void http_relay_response(int origin_fd, int client_fd, const http_message_t *mes
 
 void http_send_error(int fd, http_result_t error)
 {
+    (void)fprintf(stderr, "[proxy] error fd=%d status=%d\n", fd, (int)error);
     const char *reason;
     switch (error)
     {

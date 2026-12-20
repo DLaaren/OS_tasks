@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
 #include <time.h>
@@ -213,6 +214,7 @@ cache_entry_t *cache_acquire(const char *host, uint16_t port, const char *path, 
 {
     const cache_key_t key = cache_key_make(host, path, port);
     cache_entry_t *removed = NULL;
+    const char *event = "miss";
     *created = false;
     pthread_mutex_lock(&cache_index.mutex);
     uint32_t slot;
@@ -233,10 +235,19 @@ cache_entry_t *cache_acquire(const char *host, uint16_t port, const char *path, 
     else
     {
         entry->references++;
+        event = entry->state == ENTRY_READY ? "hit" : "join";
     }
     int error = errno;
     pthread_mutex_unlock(&cache_index.mutex);
     destroy_removed(removed);
+    if (entry != NULL)
+    {
+        (void)fprintf(stderr, "[cache] %s slot=%u host=%s port=%u\n", event, entry->slot, host, (unsigned)port);
+    }
+    else
+    {
+        (void)fprintf(stderr, "[cache] bypass host=%s errno=%d\n", host, error);
+    }
     errno = error;
     return entry;
 }
@@ -244,6 +255,7 @@ cache_entry_t *cache_acquire(const char *host, uint16_t port, const char *path, 
 static void remove_expired(void)
 {
     cache_entry_t *removed = NULL;
+    size_t count = 0;
     pthread_mutex_lock(&cache_index.mutex);
     uintmax_t now = monotonic_ms();
     uint32_t slot = slot_pool_first(&cache_index.slots);
@@ -254,10 +266,15 @@ static void remove_expired(void)
         if (entry->indexed && entry->references == 0 && !entry_reusable(entry, now))
         {
             detach_entry(entry, &removed);
+            ++count;
         }
     }
     pthread_mutex_unlock(&cache_index.mutex);
     destroy_removed(removed);
+    if (count > 0)
+    {
+        (void)fprintf(stderr, "[cache] cleanup removed=%zu\n", count);
+    }
 }
 
 static void *cleanup_worker(void *arg)
@@ -364,22 +381,27 @@ void cache_make_private(cache_entry_t *entry)
 
 void cache_finish_download(cache_entry_t *entry, bool success)
 {
+    const char *event;
     pthread_mutex_lock(&cache_index.mutex);
     if (entry->state == ENTRY_PRIVATE)
     {
         entry->state = ENTRY_PRIVATE_DONE;
+        event = "bypass";
     }
     else if (success)
     {
         entry->expires_at = monotonic_ms() + CACHE_TTL_MS;
         entry->state = ENTRY_READY;
+        event = "stored";
     }
     else
     {
         entry->state = ENTRY_FAILED;
+        event = "failed";
     }
     pthread_cond_broadcast(&entry->changed);
     pthread_mutex_unlock(&cache_index.mutex);
+    (void)fprintf(stderr, "[download] %s slot=%u\n", event, entry->slot);
     cache_release(entry);
 }
 

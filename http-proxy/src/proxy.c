@@ -24,6 +24,7 @@ static void relay_response(int origin_fd, int client_fd, const char *method)
         return;
     }
     http_relay_response(origin_fd, client_fd, &response, status, strcmp(method, "HEAD") == 0);
+    (void)fprintf(stderr, "[proxy] direct response fd=%d status=%d\n", client_fd, status);
 }
 
 static void relay_request(int client_fd, int origin_fd, const http_message_t *message,
@@ -66,11 +67,14 @@ static void handle_connection(int client_fd)
         return;
     }
 
+    (void)fprintf(stderr, "[proxy] request fd=%d method=%.32s host=%s port=%u\n",
+                  client_fd, request.method, request.host, (unsigned)request.port);
     if (download_try_cache(client_fd, &message, &request))
     {
         return;
     }
 
+    (void)fprintf(stderr, "[proxy] direct request fd=%d\n", client_fd);
     int origin_fd = tcp_connect(request.host, request.port);
     if (origin_fd == -1)
     {
@@ -153,6 +157,7 @@ int proxy_run(uint16_t port)
         }
         else
         {
+            (void)fprintf(stderr, "[proxy] listening port=%u\n", (unsigned)port);
             accept_connections(listener_fd, &attr);
         }
         close(listener_fd);
