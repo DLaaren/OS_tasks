@@ -1,6 +1,6 @@
 #include "server.h"
 #include "proxy_core.h"
-
+#include <assert.h>
 
 void parse_args(int argc, char **argv, config_t *cfg){
     cfg->port = DEFAULT_PORT;
@@ -74,7 +74,9 @@ int accept_one_connection(int listen_fd){
     }
 
     char ip[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
+    const char *ip_res = inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip));
+    //AF_INET и sizeof(ip) == INET_ADDRSTRLEN фиксированы,поэтому inet_ntop не может вернуть NULL (EAFNOSUPPORT/ENOSPC исключены)
+    assert(ip_res != NULL);
     fprintf(stderr, "connection from %s:%u\n",ip, (unsigned)ntohs(peer.sin_port));
 
     return client_fd;
@@ -112,18 +114,30 @@ int main(int argc, char **argv){
             continue;
         }
 
-        pthread_t tid;
-        int create_rc = pthread_create(&tid, NULL, client_thread, (void *)(intptr_t)client_fd);
-        if (create_rc != 0) {
-            fprintf(stderr, "pthread_create: %s\n", strerror(create_rc));
+        pthread_attr_t attr;
+        int attr_rc = pthread_attr_init(&attr);
+        if (attr_rc != 0) {
+            fprintf(stderr, "pthread_attr_init: %s\n", strerror(attr_rc));
             close(client_fd);
             continue;
         }
 
-        int detach_rc = pthread_detach(tid);
-        if (detach_rc != 0) {
-            fprintf(stderr, "pthread_detach: %s\n", strerror(detach_rc));
-            exit(EXIT_FAILURE);
+        int setdetach_rc = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (setdetach_rc != 0) {
+            fprintf(stderr, "pthread_attr_setdetachstate: %s\n", strerror(setdetach_rc));
+            pthread_attr_destroy(&attr);
+            close(client_fd);
+            continue;
+        }
+
+        pthread_t tid;
+        int create_rc = pthread_create(&tid, &attr, client_thread, (void *)(intptr_t)client_fd);
+        pthread_attr_destroy(&attr);
+
+        if (create_rc != 0) {
+            fprintf(stderr, "pthread_create: %s\n", strerror(create_rc));
+            close(client_fd);
+            continue;
         }
     }
 

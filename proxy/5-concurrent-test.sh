@@ -2,7 +2,7 @@
 # wget --no-http-keep-alive http://ccfit.nsu.ru/~rzheutskiy/test_files/200mb.dat -e use_proxy=on -e http_proxy=127.0.0.1:80
 
 PROXY_HOST="127.0.0.1"
-PROXY_PORT="1234"
+PROXY_PORT="80"
 URL="http://ccfit.nsu.ru/~rzheutskiy/test_files/200mb.dat"
 REQUESTS=10
 WGET_FLAGS="--no-http-keep-alive"

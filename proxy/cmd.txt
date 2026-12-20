@@ -1,0 +1,16 @@
+gcc -Wall -Wextra -O2 -pthread server.c http_parse.c proxy_core.c -o proxy
+./proxy --port 8080
+То, что выше ненужно, просто "make"
+
+
+curl -x http://127.0.0.1:8080 http://example.com/
+curl -x http://127.0.0.1:8080 -d 'a=1' http://httpbin.org/post
+curl -x http://127.0.0.1:8080 http://no-such-host.invalid/
+printf 'GARBAGE\r\n\r\n' | nc 127.0.0.1 8080
+curl -x http://127.0.0.1:8080 http://127.0.0.1:1/
+
+
+for i in $(seq 1 20); do
+  curl -s -x http://127.0.0.1:8080 http://127.0.0.1:9000/ > /dev/null &
+done
+wait

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 PROXY_HOST="localhost"
-PROXY_PORT="1234"
+PROXY_PORT="80"                 # ← должно совпадать с --port вашего прокси
 URL="http://example.com/"
 REQUESTS=10
 CURL_OPTIONS="--http1.0 --proxy1.0 ${PROXY_HOST}:${PROXY_PORT}"
@@ -9,11 +9,11 @@ CURL_OPTIONS="--http1.0 --proxy1.0 ${PROXY_HOST}:${PROXY_PORT}"
 make-request() {
     NUM=$1
 
-    time=$(curl -s -w "%{time_total}\n" -o results/result-${NUM} ${CURL_OPTIONS} ${URL})
-    echo "${NUM}: ${time}s"
+    elapsed=$(curl -s -w "%{time_total}\n" -o results/result-${NUM} ${CURL_OPTIONS} ${URL})
+    echo "${NUM}: ${elapsed}s"
 }
 
-rm -r results
+rm -rf results                    # ← -f, чтобы не падать на первом запуске
 mkdir -p results
 
 for i in `seq ${REQUESTS}`; do

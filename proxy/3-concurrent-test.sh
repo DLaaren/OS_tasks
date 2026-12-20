@@ -1,7 +1,7 @@
 #!/bin/bash
 
 PROXY_HOST="localhost"
-PROXY_PORT="1234"
+PROXY_PORT="80"
 URL="http://lib.ru/"
 REQUESTS=10
 CURL_OPTIONS="--http1.0 --proxy1.0 ${PROXY_HOST}:${PROXY_PORT}"
@@ -9,8 +9,8 @@ CURL_OPTIONS="--http1.0 --proxy1.0 ${PROXY_HOST}:${PROXY_PORT}"
 make-request() {
     NUM=$1
 
-    time=$(curl -s -w "%{time_total}\n" -o results/result-${NUM} ${CURL_OPTIONS} ${URL})
-    echo "${NUM}: ${time}s"
+    elapsed=$(curl -s -w "%{time_total}\n" -o results/result-${NUM} ${CURL_OPTIONS} ${URL})
+    echo "${NUM}: ${elapsed}s"
 }
 
 rm -r results
