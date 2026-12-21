@@ -9,6 +9,7 @@
 #include <string.h>
 #include "picohttpparser.h"
 #include <netdb.h>
+#include <sys/time.h>
 
 static int parse_port(const char *text)
 {
@@ -131,6 +132,28 @@ static int parse_destination(
     memcpy(destination->path + prepend_slash,
            authority_end, remaining);
     destination->path[remaining + prepend_slash] = '\0';
+
+    return 0;
+}
+
+static int set_socket_timeouts(int socket_fd, int seconds)
+{
+    struct timeval timeout = {
+        .tv_sec = seconds,
+        .tv_usec = 0
+    };
+
+    if (setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO,
+                   &timeout, sizeof(timeout)) == -1) {
+        perror("SO_RCVTIMEO");
+        return -1;
+    }
+
+    if (setsockopt(socket_fd, SOL_SOCKET, SO_SNDTIMEO,
+                   &timeout, sizeof(timeout)) == -1) {
+        perror("SO_SNDTIMEO");
+        return -1;
+    }
 
     return 0;
 }
@@ -270,8 +293,7 @@ static void forward_get(
         destination->port
     );
 
-    if (request_length < 0
-        || (size_t)request_length >= sizeof(request)) {
+    if (request_length < 0 || (size_t)request_length >= sizeof(request)) {
         fprintf(stderr, "Outgoing request is too large\n");
         return;
     }
@@ -282,6 +304,12 @@ static void forward_get(
         return;
     }
 
+    if (set_socket_timeouts(remote_fd, 60) == -1) {
+        send_http_error(client_fd, 502, "Bad Gateway");
+        close(remote_fd);
+        return;
+    }
+
     if (send_all(remote_fd, request, (size_t)request_length) == -1) {
         send_http_error(client_fd, 502, "Bad Gateway");
         close(remote_fd);
@@ -289,24 +317,43 @@ static void forward_get(
     }
 
     char buffer[16384];
+    int response_started = 0;
 
     for (;;) {
-        ssize_t received = recv(
-            remote_fd, buffer, sizeof(buffer), 0
-        );
+        ssize_t received = recv(remote_fd, buffer, sizeof(buffer), 0);
 
         if (received == -1) {
             if (errno == EINTR) {
                 continue;
             }
 
-            perror("recv from server");
+            int timed_out = errno == EAGAIN || errno == EWOULDBLOCK;
+
+            if (timed_out) {
+                fprintf(stderr, "Destination read timeout\n");
+            } else {
+                perror("recv from server");
+            }
+
+            if (!response_started) {
+                if (timed_out) {
+                    send_http_error(client_fd, 504, "Gateway Timeout");
+                } else {
+                    send_http_error(client_fd, 502, "Bad Gateway");
+                }
+            }
+
             break;
         }
 
         if (received == 0) {
+            if (!response_started) {
+                send_http_error(client_fd, 502, "Bad Gateway");
+            }
             break;
         }
+
+        response_started = 1;
 
         if (send_all(client_fd, buffer, (size_t)received) == -1) {
             break;
@@ -320,6 +367,11 @@ static void *handle_client(void *argument)
 {
     int client_fd = *(int *)argument;
     free(argument);
+
+    if (set_socket_timeouts(client_fd, 10) == -1) {
+        close(client_fd);
+        return NULL;
+    }
 
     /* Ограничиваем размер заголовков и их количество. */
     char buffer[32768];
@@ -349,7 +401,13 @@ static void *handle_client(void *argument)
                 continue;
             }
 
-            perror("recv");
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                fprintf(stderr, "Client read timeout\n");
+                send_http_error(client_fd, 408, "Request Timeout");
+            } else {
+                perror("recv");
+            }
+
             break;
         }
 
