@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <string.h>
 #include "picohttpparser.h"
+#include <netdb.h>
 
 static int parse_port(const char *text)
 {
@@ -22,6 +23,258 @@ static int parse_port(const char *text)
     }
 
     return (int)port;
+}
+
+struct destination {
+    char host[256];
+    char port[6];
+    char path[8192];
+};
+
+static int parse_destination(
+    const char *target,
+    size_t target_length,
+    struct destination *destination
+)
+{
+    const char prefix[] = "http://";
+    size_t prefix_length = sizeof(prefix) - 1;
+
+    if (target_length <= prefix_length
+        || memcmp(target, prefix, prefix_length) != 0) {
+        return -1;
+    }
+
+    const char *authority = target + prefix_length;
+    const char *end = target + target_length;
+    const char *authority_end = authority;
+
+    while (authority_end < end
+           && *authority_end != '/'
+           && *authority_end != '?'
+           && *authority_end != '#') {
+        ++authority_end;
+    }
+
+    const char *colon = NULL;
+
+    for (const char *p = authority; p < authority_end; ++p) {
+        unsigned char character = (unsigned char)*p;
+
+        if (character <= 32 || character >= 127
+            || *p == '@' || *p == '[' || *p == ']'
+            || *p == '\\') {
+            return -1;
+        }
+
+        if (*p == ':') {
+            if (colon != NULL) {
+                return -1;
+            }
+            colon = p;
+        }
+    }
+
+    const char *host_end = colon != NULL ? colon : authority_end;
+    size_t host_length = (size_t)(host_end - authority);
+
+    if (host_length == 0
+        || host_length >= sizeof(destination->host)) {
+        return -1;
+    }
+
+    memcpy(destination->host, authority, host_length);
+    destination->host[host_length] = '\0';
+
+    strcpy(destination->port, "80");
+
+    if (colon != NULL) {
+        size_t port_length = (size_t)(authority_end - colon - 1);
+
+        if (port_length == 0
+            || port_length >= sizeof(destination->port)) {
+            return -1;
+        }
+
+        for (const char *p = colon + 1; p < authority_end; ++p) {
+            if (*p < '0' || *p > '9') {
+                return -1;
+            }
+        }
+
+        memcpy(destination->port, colon + 1, port_length);
+        destination->port[port_length] = '\0';
+
+        if (parse_port(destination->port) == -1) {
+            return -1;
+        }
+    }
+
+    for (const char *p = authority_end; p < end; ++p) {
+        if (*p == '#') {
+            return -1;
+        }
+    }
+
+    size_t remaining = (size_t)(end - authority_end);
+    size_t prepend_slash =
+        remaining == 0 || *authority_end == '?' ? 1 : 0;
+
+    if (remaining + prepend_slash >= sizeof(destination->path)) {
+        return -1;
+    }
+
+    if (prepend_slash != 0) {
+        destination->path[0] = '/';
+    }
+
+    memcpy(destination->path + prepend_slash,
+           authority_end, remaining);
+    destination->path[remaining + prepend_slash] = '\0';
+
+    return 0;
+}
+
+static int connect_to_server(const struct destination *destination)
+{
+    struct addrinfo hints = {
+        .ai_family = AF_UNSPEC,
+        .ai_socktype = SOCK_STREAM
+    };
+
+    struct addrinfo *addresses = NULL;
+
+    int error = getaddrinfo(
+        destination->host, destination->port,
+        &hints, &addresses
+    );
+
+    if (error != 0) {
+        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(error));
+        return -1;
+    }
+
+    int server_fd = -1;
+
+    for (struct addrinfo *current = addresses;
+         current != NULL;
+         current = current->ai_next) {
+        server_fd = socket(
+            current->ai_family,
+            current->ai_socktype,
+            current->ai_protocol
+        );
+
+        if (server_fd == -1) {
+            continue;
+        }
+
+        if (connect(server_fd, current->ai_addr,
+                    current->ai_addrlen) == 0) {
+            break;
+        }
+
+        close(server_fd);
+        server_fd = -1;
+    }
+
+    freeaddrinfo(addresses);
+
+    if (server_fd == -1) {
+        fprintf(stderr, "Could not connect to destination server\n");
+    }
+
+    return server_fd;
+}
+
+static int send_all(int socket_fd, const char *data, size_t length)
+{
+    size_t sent = 0;
+
+    while (sent < length) {
+        ssize_t result = send(
+            socket_fd, data + sent, length - sent, MSG_NOSIGNAL
+        );
+
+        if (result == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            perror("send");
+            return -1;
+        }
+
+        if (result == 0) {
+            return -1;
+        }
+
+        sent += (size_t)result;
+    }
+
+    return 0;
+}
+
+static void forward_get(
+    int client_fd,
+    const struct destination *destination
+)
+{
+    char request[16384];
+
+    int request_length = snprintf(
+        request, sizeof(request),
+        "GET %s HTTP/1.0\r\n"
+        "Host: %s:%s\r\n"
+        "Connection: close\r\n"
+        "\r\n",
+        destination->path,
+        destination->host,
+        destination->port
+    );
+
+    if (request_length < 0
+        || (size_t)request_length >= sizeof(request)) {
+        fprintf(stderr, "Outgoing request is too large\n");
+        return;
+    }
+
+    int remote_fd = connect_to_server(destination);
+    if (remote_fd == -1) {
+        return;
+    }
+
+    if (send_all(remote_fd, request, (size_t)request_length) == -1) {
+        close(remote_fd);
+        return;
+    }
+
+    char buffer[16384];
+
+    for (;;) {
+        ssize_t received = recv(
+            remote_fd, buffer, sizeof(buffer), 0
+        );
+
+        if (received == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            perror("recv from server");
+            break;
+        }
+
+        if (received == 0) {
+            break;
+        }
+
+        if (send_all(client_fd, buffer, (size_t)received) == -1) {
+            break;
+        }
+    }
+
+    close(remote_fd);
 }
 
 static void *handle_client(void *argument)
@@ -97,11 +350,19 @@ static void *handle_client(void *argument)
             break;
         }
 
-        /*
-         * Части запроса не заканчиваются нулевым байтом.
-         * Поэтому при выводе обязательно указываем длину.
-         */
+        struct destination destination;
+
+        if (parse_destination(
+                target, target_length, &destination) == -1) {
+            fprintf(stderr, "Invalid or unsupported HTTP URL\n");
+            break;
+        }
+
         flockfile(stdout);
+
+        printf("Server: %s\n", destination.host);
+        printf("Port: %s\n", destination.port);
+        printf("Path: %s\n", destination.path);
 
         printf("Method: %.*s\n", (int)method_length, method);
         printf("Target: %.*s\n", (int)target_length, target);
@@ -121,8 +382,13 @@ static void *handle_client(void *argument)
 
         printf("Header bytes: %d\n", result);
         fflush(stdout);
-        funlockfile(stdout);
 
+        if (method_length != 3 || memcmp(method, "GET", 3) != 0) {
+            fprintf(stderr, "Only GET is supported at this stage\n");
+            break;
+        }
+
+        forward_get(client_fd, &destination);
         break;
     }
 
