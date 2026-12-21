@@ -18,7 +18,7 @@ bool net_set_timeouts(int fd);
 /* Return a connected socket with I/O timeouts, or -1 on failure. */
 int net_connect_server(const char *host, const char *port);
 
-/* Listen on IPv4 loopback. Return the listener or -1 on failure. */
+/* Listen on all IPv4 interfaces. Return the listener or -1 on failure. */
 int net_listen_on(uint16_t port);
 
 #endif

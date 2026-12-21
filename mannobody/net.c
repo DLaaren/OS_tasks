@@ -78,7 +78,7 @@ int net_listen_on(uint16_t port)
     struct sockaddr_in address = {
         .sin_family = AF_INET,
         .sin_port = htons(port),
-        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        .sin_addr.s_addr = htonl(INADDR_ANY),
     };
     // Allow a quick restart while earlier connections are still in TIME_WAIT.
     if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int)) < 0) {
@@ -87,7 +87,7 @@ int net_listen_on(uint16_t port)
         return -1;
     }
     if (bind(listener, (const struct sockaddr *)&address, sizeof(address)) < 0) {
-        perror("bind 127.0.0.1");
+        perror("bind 0.0.0.0");
         close(listener);
         return -1;
     }

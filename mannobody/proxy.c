@@ -13,11 +13,14 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { DEFAULT_PORT = 80 };
+enum {
+    DEFAULT_PORT = 80,
+    RESOURCE_RETRY_DELAY_NS = 100000000,
+};
 
 static void pause_after_resource_error(void)
 {
-    const struct timespec delay = { .tv_nsec = 100000000 };
+    const struct timespec delay = { .tv_nsec = RESOURCE_RETRY_DELAY_NS };
     nanosleep(&delay, NULL);
 }
 
@@ -107,7 +110,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    fprintf(stderr, "HTTP proxy listening on 127.0.0.1:%u\n", (unsigned int)port);
+    fprintf(stderr, "HTTP proxy listening on 0.0.0.0:%u\n", (unsigned int)port);
     for (;;) {
         int client = accept(listener, NULL, NULL);
         if (client < 0) {

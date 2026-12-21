@@ -21,6 +21,8 @@ enum {
     BUFFER_SIZE = 16384,
 };
 
+enum { READ_NO_REPLY = -1 };
+
 struct header {
     char *name;
     char *value;
@@ -58,7 +60,11 @@ static void send_error(int fd, int status)
     case 501: reason = "Not Implemented"; break;
     case 502: reason = "Bad Gateway"; break;
     case 505: reason = "HTTP Version Not Supported"; break;
-    default: return;
+    default:
+        fprintf(stderr, "send_error: unexpected HTTP status %d\n", status);
+        status = 500;
+        reason = "Internal Server Error";
+        break;
     }
 
     char response[160];
@@ -185,10 +191,10 @@ static int read_head(int fd, char *buffer, size_t capacity, size_t *head_size, s
     while (used < capacity) {
         ssize_t received = net_receive(fd, buffer + used, capacity - used);
         if (received == 0) {
-            return used == 0 ? -1 : 400;
+            return used == 0 ? READ_NO_REPLY : 400;
         }
         if (received < 0) {
-            return errno == EAGAIN || errno == EWOULDBLOCK ? 408 : -1;
+            return errno == EAGAIN || errno == EWOULDBLOCK ? 408 : READ_NO_REPLY;
         }
         used += (size_t)received;
         for (; scan + 4 <= used; ++scan) {
@@ -487,6 +493,9 @@ void http_handle_client(int client)
 {
     struct request request = {0};
     int status = read_request(client, &request);
+    if (status == READ_NO_REPLY) {
+        return;
+    }
     if (status != 0) {
         send_error(client, status);
         return;

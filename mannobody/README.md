@@ -1,6 +1,6 @@
 # Multithreaded HTTP/1.0 Proxy
 
-This mini-project implements the "good" grade requirements from Section 3 of the Operating Systems assignment. The main thread accepts TCP connections on `127.0.0.1` and uses `pthread_create` to start a detached thread for each connection. The worker parses the request, connects to the upstream server, forwards the request and response, and closes both sockets.
+This mini-project implements the "good" grade requirements from Section 3 of the Operating Systems assignment. The main thread listens on all IPv4 interfaces (`0.0.0.0`) and uses `pthread_create` to start a detached thread for each connection. The worker parses the request, connects to the upstream server, forwards the request and response, and closes both sockets.
 
 - `proxy.c` accepts connections and starts worker threads.
 - `http.c` uses PicoHTTPParser to parse requests and responses, builds outgoing headers, and streams message bodies.
@@ -41,6 +41,6 @@ The proxy handles one request per client connection. It accepts HTTP/1.0 and HTT
 
 The proxy sends HTTP/1.0 responses. Once it parses the response headers, it forwards the body as it reads it. It reads the number of bytes specified by `Content-Length` when present. Otherwise, it reads until the upstream server closes the connection. Responses to `HEAD` requests and responses with status `204` or `304` have no body.
 
-The proxy returns `400` for malformed requests and `502` if it cannot connect to the upstream server or parse its response headers. Socket reads and writes each have a 15-second timeout. If `pthread_create` returns `EAGAIN`, the main thread closes the accepted connection and resumes accepting connections after 100 ms. Existing workers continue serving their connections.
+The proxy returns `400` for malformed requests and `502` if it cannot connect to the upstream server or parse its response headers. If it encounters an unexpected internal error code while preparing an error response, it logs the code and returns `500`. Socket reads and writes each have a 15-second timeout. If `pthread_create` returns `EAGAIN`, the main thread closes the accepted connection and resumes accepting connections after 100 ms. Existing workers continue serving their connections.
 
 The proxy returns `501` for `CONNECT`, `417` for requests with `Expect`, and `400` for requests with `Transfer-Encoding`.
