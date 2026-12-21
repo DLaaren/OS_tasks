@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <string.h>
+#include "picohttpparser.h"
 
 static int parse_port(const char *text)
 {
@@ -28,17 +29,101 @@ static void *handle_client(void *argument)
     int client_fd = *(int *)argument;
     free(argument);
 
-    char buffer[4096];
-    ssize_t received;
+    /* Ограничиваем размер заголовков и их количество. */
+    char buffer[32768];
+    size_t used = 0;
 
-    do {
-        received = recv(client_fd, buffer, sizeof(buffer), 0);
-    } while (received == -1 && errno == EINTR);
+    const char *method = NULL;
+    const char *target = NULL;
+    size_t method_length = 0;
+    size_t target_length = 0;
+    int minor_version = 0;
 
-    if (received == -1) {
-        perror("recv");
-    } else {
-        printf("Client sent %zd bytes\n", received);
+    struct phr_header headers[100];
+
+    for (;;) {
+        if (used == sizeof(buffer)) {
+            fprintf(stderr, "Request headers are too large\n");
+            break;
+        }
+
+        ssize_t received = recv(
+            client_fd, buffer + used, sizeof(buffer) - used, 0
+        );
+
+        if (received == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            perror("recv");
+            break;
+        }
+
+        if (received == 0) {
+            if (used != 0) {
+                fprintf(stderr, "Client sent incomplete headers\n");
+            }
+            break;
+        }
+
+        size_t previous_length = used;
+        used += (size_t)received;
+
+        /* При каждом вызове заново указываем ёмкость массива. */
+        size_t header_count = sizeof(headers) / sizeof(headers[0]);
+
+        int result = phr_parse_request(
+            buffer, used,
+            &method, &method_length,
+            &target, &target_length,
+            &minor_version,
+            headers, &header_count,
+            previous_length
+        );
+
+        if (result == -2) {
+            /* Запрос ещё не прочитан полностью. */
+            continue;
+        }
+
+        if (result == -1) {
+            fprintf(stderr, "Invalid HTTP request or too many headers\n");
+            break;
+        }
+
+        if (minor_version != 0 && minor_version != 1) {
+            fprintf(stderr, "Unsupported HTTP version\n");
+            break;
+        }
+
+        /*
+         * Части запроса не заканчиваются нулевым байтом.
+         * Поэтому при выводе обязательно указываем длину.
+         */
+        flockfile(stdout);
+
+        printf("Method: %.*s\n", (int)method_length, method);
+        printf("Target: %.*s\n", (int)target_length, target);
+        printf("Version: HTTP/1.%d\n", minor_version);
+
+        for (size_t i = 0; i < header_count; ++i) {
+            if (headers[i].name == NULL) {
+                printf("  continuation: %.*s\n",
+                       (int)headers[i].value_len, headers[i].value);
+                continue;
+            }
+
+            printf("Header: %.*s: %.*s\n",
+                   (int)headers[i].name_len, headers[i].name,
+                   (int)headers[i].value_len, headers[i].value);
+        }
+
+        printf("Header bytes: %d\n", result);
+        fflush(stdout);
+        funlockfile(stdout);
+
+        break;
     }
 
     close(client_fd);
@@ -98,8 +183,7 @@ int main(int argc, char **argv)
     printf("Listening on port %d\n", port);
     fflush(stdout);
 
-
-        pthread_attr_t thread_attributes;
+    pthread_attr_t thread_attributes;
 
     int error = pthread_attr_init(&thread_attributes);
     if (error != 0) {
@@ -133,7 +217,7 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
 
-                int *client_argument = malloc(sizeof(*client_argument));
+        int *client_argument = malloc(sizeof(*client_argument));
         if (client_argument == NULL) {
             perror("malloc");
             close(client_fd);
