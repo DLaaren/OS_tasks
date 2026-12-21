@@ -215,6 +215,43 @@ static int send_all(int socket_fd, const char *data, size_t length)
     return 0;
 }
 
+static void send_http_error(
+    int client_fd,
+    int status,
+    const char *reason
+)
+{
+    char body[256];
+
+    int body_length = snprintf(
+        body, sizeof(body), "%d %s\n", status, reason
+    );
+
+    if (body_length < 0 || (size_t)body_length >= sizeof(body)) {
+        return;
+    }
+
+    char response[1024];
+
+    int response_length = snprintf(
+        response, sizeof(response),
+        "HTTP/1.0 %d %s\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Length: %d\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "%s",
+        status, reason, body_length, body
+    );
+
+    if (response_length < 0
+        || (size_t)response_length >= sizeof(response)) {
+        return;
+    }
+
+    send_all(client_fd, response, (size_t)response_length);
+}
+
 static void forward_get(
     int client_fd,
     const struct destination *destination
@@ -241,10 +278,12 @@ static void forward_get(
 
     int remote_fd = connect_to_server(destination);
     if (remote_fd == -1) {
+        send_http_error(client_fd, 502, "Bad Gateway");
         return;
     }
 
     if (send_all(remote_fd, request, (size_t)request_length) == -1) {
+        send_http_error(client_fd, 502, "Bad Gateway");
         close(remote_fd);
         return;
     }
@@ -297,6 +336,7 @@ static void *handle_client(void *argument)
     for (;;) {
         if (used == sizeof(buffer)) {
             fprintf(stderr, "Request headers are too large\n");
+            send_http_error(client_fd, 431, "Request Header Fields Too Large");
             break;
         }
 
@@ -342,19 +382,21 @@ static void *handle_client(void *argument)
 
         if (result == -1) {
             fprintf(stderr, "Invalid HTTP request or too many headers\n");
+            send_http_error(client_fd, 400, "Bad Request");
             break;
         }
 
         if (minor_version != 0 && minor_version != 1) {
             fprintf(stderr, "Unsupported HTTP version\n");
+            send_http_error(client_fd, 505, "HTTP Version Not Supported");
             break;
         }
 
         struct destination destination;
 
-        if (parse_destination(
-                target, target_length, &destination) == -1) {
+        if (parse_destination(target, target_length, &destination) == -1) {
             fprintf(stderr, "Invalid or unsupported HTTP URL\n");
+            send_http_error(client_fd, 400, "Bad Request");
             break;
         }
 
@@ -370,8 +412,7 @@ static void *handle_client(void *argument)
 
         for (size_t i = 0; i < header_count; ++i) {
             if (headers[i].name == NULL) {
-                printf("  continuation: %.*s\n",
-                       (int)headers[i].value_len, headers[i].value);
+                printf("  continuation: %.*s\n", (int)headers[i].value_len, headers[i].value);
                 continue;
             }
 
@@ -382,9 +423,11 @@ static void *handle_client(void *argument)
 
         printf("Header bytes: %d\n", result);
         fflush(stdout);
+        funlockfile(stdout);
 
         if (method_length != 3 || memcmp(method, "GET", 3) != 0) {
-            fprintf(stderr, "Only GET is supported at this stage\n");
+            fprintf(stderr, "Unsupported method\n");
+            send_http_error(client_fd, 501, "Not Implemented");
             break;
         }
 
