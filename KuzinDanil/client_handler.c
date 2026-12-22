@@ -6,7 +6,7 @@
 #include "http_request.h"
 #include "network.h"
 
-#define BUFFER_SIZE 16384
+#define BUFFER_SIZE_BYTES 16384
 
 static int forward_response(int server_fd, int client_fd);
 static int send_error(int client_fd, const char *status);
@@ -40,7 +40,7 @@ void handle_client(int client_fd) {
 }
 
 static int forward_response(int server_fd, int client_fd) {
-    char buffer[BUFFER_SIZE];
+    char buffer[BUFFER_SIZE_BYTES];
 
     while (1) {
         ssize_t n = recv(server_fd, buffer, sizeof(buffer), 0);
@@ -65,7 +65,7 @@ static int forward_response(int server_fd, int client_fd) {
 }
 
 static int send_error(int client_fd, const char *status) {
-    char response[BUFFER_SIZE];
+    char response[BUFFER_SIZE_BYTES];
 
     int n = snprintf(response, sizeof(response),
                      "HTTP/1.0 %s\r\n"
@@ -87,7 +87,7 @@ static int forward_request_body(int client_fd, int server_fd, const http_request
     }
 
     size_t remaining = request->body_length - request->body_received;
-    char buffer[BUFFER_SIZE];
+    char buffer[BUFFER_SIZE_BYTES];
 
     while (remaining > 0) {
         size_t chunk = remaining < sizeof(buffer)

@@ -1,0 +1,3 @@
+[submodule "KuzinDanil/libs/picohttpparser"]
+	path = KuzinDanil/libs/picohttpparser
+	url = https://github.com/h2o/picohttpparser.git

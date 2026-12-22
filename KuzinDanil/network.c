@@ -9,13 +9,13 @@
 #include "network.h"
 #include <sys/time.h>
 
-#define SOCKET_TIMEOUT 30
+#define SOCKET_TIMEOUT_SEC 30
 #define PROXY_PORT 1234
 #define BACKLOG 128
 
 int set_socket_timeout(int fd) {
     struct timeval timeout = {
-        .tv_sec = SOCKET_TIMEOUT,
+        .tv_sec = SOCKET_TIMEOUT_SEC,
         .tv_usec = 0
     };
 
@@ -33,7 +33,7 @@ int set_socket_timeout(int fd) {
 }
 
 int create_listener(void){
-    int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int listen_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
 
     if (listen_fd == -1) {
         perror("socket");

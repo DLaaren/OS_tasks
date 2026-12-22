@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 #define MAX_HOST_SIZE 256
-#define MAX_PORT_SIZE 6
+#define MAX_PORT_SIZE 8
 #define MAX_REQUEST_SIZE 16384
 
 typedef struct {

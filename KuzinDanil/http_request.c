@@ -4,7 +4,7 @@
 #include <sys/socket.h>
 
 #include "http_request.h"
-#include "libs/picohttpparser.h"
+#include "libs/picohttpparser/picohttpparser.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -159,7 +159,7 @@ static int parse_address(const char *address, size_t length,http_request_t *requ
     memcpy(request->host, address, host_len);
     request->host[host_len] = '\0';
 
-    const char host_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_";
+    static const char host_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_";
 
     if (strspn(request->host, host_chars) != host_len) {
         return -1;
