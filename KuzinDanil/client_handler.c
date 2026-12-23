@@ -1,12 +1,16 @@
+#define _GNU_SOURCE
+#include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
 #include <sys/socket.h>
-
 #include "client_handler.h"
 #include "http_request.h"
 #include "network.h"
 
 #define BUFFER_SIZE_BYTES 16384
+#define MAX_BUFFER_SIZE_BYTES 65536
+
+_Static_assert(BUFFER_SIZE_BYTES <= MAX_BUFFER_SIZE_BYTES, "Buffer size exceeds stack allocation limit");
 
 static int forward_response(int server_fd, int client_fd);
 static int send_error(int client_fd, const char *status);
@@ -30,7 +34,7 @@ void handle_client(int client_fd) {
     if (send_all(server_fd, request.data, request.length) == -1) {
         send_error(client_fd, "502 Bad Gateway");
     } else if (forward_request_body(client_fd, server_fd, &request) == 0) {
-        
+
         if (forward_response(server_fd, client_fd) == -1) {
             fprintf(stderr, "Failed to forward response\n");
         }
@@ -43,13 +47,8 @@ static int forward_response(int server_fd, int client_fd) {
     char buffer[BUFFER_SIZE_BYTES];
 
     while (1) {
-        ssize_t n = recv(server_fd, buffer, sizeof(buffer), 0);
-
+        ssize_t n = TEMP_FAILURE_RETRY(recv(server_fd, buffer, sizeof(buffer), 0));
         if (n == -1) {
-            if (errno == EINTR) {
-                continue;
-            }
-
             perror("recv");
             return -1;
         }
@@ -93,13 +92,9 @@ static int forward_request_body(int client_fd, int server_fd, const http_request
         size_t chunk = remaining < sizeof(buffer)
                        ? remaining : sizeof(buffer);
 
-        ssize_t n = recv(client_fd, buffer, chunk, 0);
+        ssize_t n = TEMP_FAILURE_RETRY(recv(client_fd, buffer, chunk, 0));
 
         if (n == -1) {
-            if (errno == EINTR) {
-                continue;
-            }
-
             perror("recv");
             return -1;
         }

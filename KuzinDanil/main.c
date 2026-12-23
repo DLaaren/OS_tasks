@@ -20,7 +20,7 @@ static volatile sig_atomic_t shutdown_requested = 0;
 
 static int accept_clients(int listen_fd);
 static int start_worker(int client_fd, const pthread_attr_t *attr);
-static void *worker(void *arg);
+static void *client_connection_handler(void *arg);
 static void handle_signal(int signo);
 static int setup_signals(void);
 
@@ -53,7 +53,6 @@ static int accept_clients(int listen_fd) {
         fprintf(stderr, "listen_fd exceeds pselect limit\n");
         return -1;
     }
-    
     pthread_attr_t attr;
 
     int err = pthread_attr_init(&attr);
@@ -63,12 +62,7 @@ static int accept_clients(int listen_fd) {
     }
 
     err = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    if (err != 0) {
-        fprintf(stderr, "pthread_attr_setdetachstate: %s\n",strerror(err));
-        err = pthread_attr_destroy(&attr);
-        assert(err == 0);
-        return -1;
-    }
+    assert(err == 0);
 
     sigset_t wait_mask;
 
@@ -130,7 +124,7 @@ static int accept_clients(int listen_fd) {
 static int start_worker(int client_fd, const pthread_attr_t *attr) {
     pthread_t tid;
 
-    int err = pthread_create(&tid, attr, worker, (void *)(intptr_t)client_fd);
+    int err = pthread_create(&tid, attr, client_connection_handler, (void *)(intptr_t)client_fd);
     if (err != 0) {
         fprintf(stderr, "pthread_create: %s\n", strerror(err));
         return -1;
@@ -139,7 +133,7 @@ static int start_worker(int client_fd, const pthread_attr_t *attr) {
     return 0;
 }
 
-static void *worker(void *arg) {
+static void *client_connection_handler(void *arg) {
     int client_fd = (int)(intptr_t)arg;
 
     if (set_socket_timeout(client_fd) == 0) {

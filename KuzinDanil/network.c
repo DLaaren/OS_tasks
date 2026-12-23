@@ -39,9 +39,8 @@ int create_listener(void){
         perror("socket");
         return -1;
     }
-    
-    const int reuse_addr = 1;
-    if (setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse_addr, sizeof(reuse_addr)) == -1) {
+
+    if (setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int)) == -1) {
         perror("setsockopt");
         close_socket(listen_fd);
         return -1;
@@ -51,7 +50,7 @@ int create_listener(void){
         .sin_port = htons(PROXY_PORT),
         .sin_addr.s_addr = htonl(INADDR_ANY)
     };
-    
+
     if (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
         perror("bind");
         close_socket(listen_fd);
