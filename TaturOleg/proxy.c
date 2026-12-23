@@ -3,22 +3,39 @@
 #include "target.h"
 
 #include <arpa/inet.h>
-#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <netdb.h>
+#include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 
-enum { SOCKET_TIMEOUT = 30 };
+#define BAD_REQUEST "400 Bad Request"
+#define REQUEST_TIMEOUT "408 Request Timeout"
+#define BAD_GATEWAY "502 Bad Gateway"
+#define SERVICE_UNAVAILABLE "503 Service Unavailable"
+
+enum { DEFAULT_LISTEN_PORT = 80, SOCKET_TIMEOUT = 30, MAX_ACTIVE_THREADS = 500 };
+
+enum {
+    HTTP_FINAL_STATUS_MIN = 200,
+    HTTP_NO_CONTENT = 204,
+    HTTP_RESET_CONTENT = 205,
+    HTTP_NOT_MODIFIED = 304
+};
 
 static char proxy_via[HOST_NAME_MAX + sizeof(":65535")];
+static unsigned int active_threads;
+static pthread_mutex_t workers_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t workers_done = PTHREAD_COND_INITIALIZER;
 
 static int set_timeouts(int fd) {
     const struct timeval timeout = {.tv_sec = SOCKET_TIMEOUT};
@@ -49,27 +66,11 @@ static int connect_origin(const Target *target) {
     return fd;
 }
 
-static void send_error(int fd, const char *status) {
-    char response[192];
-    int length = snprintf(response, sizeof(response),
-                          "HTTP/1.0 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                          status);
-    if (length > 0 && (size_t)length < sizeof(response))
-        send_all(fd, response, (size_t)length);
-}
-
-// GET http://example.com/ HTTP/1.0 -> GET\0http://example.com/\0HTTP/1.0, buffer points to GET, method = buffer 
-//version to HTTP/1.0, uri to http://...
 static const char *parse_request(Head *head, Target *target) {
-    char *uri = strchr(head->buffer, ' ');
-    if (uri == NULL)
-        return "400 Bad Request";
-    *uri++ = '\0';
-    char *version = strchr(uri, ' ');
-    if (version == NULL || !http_token(head->buffer))
-        return "400 Bad Request";
-    *version++ = '\0';
-    head->method = head->buffer;
+    const char *uri;
+    const char *version;
+    if (!parse_request_line(head, &uri, &version))
+        return BAD_REQUEST;
     if (strcmp(version, "HTTP/1.0") != 0 && strcmp(version, "HTTP/1.1") != 0)
         return "505 HTTP Version Not Supported";
     if (strcmp(head->method, "CONNECT") == 0 || header_value(head, "Upgrade") != NULL ||
@@ -78,30 +79,19 @@ static const char *parse_request(Head *head, Target *target) {
     if (header_value(head, "Expect") != NULL)
         return "417 Expectation Failed";
     if (!parse_target(target, head, uri))
-        return "400 Bad Request";
+        return BAD_REQUEST;
     bool seen_host = false;
     for (size_t i = 0; i < head->count; ++i) {
         const Field *field = &head->fields[i];
         if (strcasecmp(field->name, "Host") == 0) {
             if (seen_host)
-                return "400 Bad Request";
+                return BAD_REQUEST;
             seen_host = true;
         }
         if (strcasecmp(field->name, "Via") == 0 && list_contains(field->value, proxy_via))
             return "508 Loop Detected";
     }
     return NULL;
-}
-
-//validate response and return response code if correct
-static int response_status(const char *line) {
-    if (strlen(line) < 12 ||
-        (strncmp(line, "HTTP/1.0 ", 9) != 0 && strncmp(line, "HTTP/1.1 ", 9) != 0) ||
-        line[9] < '1' || line[9] > '5' ||
-        !isdigit((unsigned char)line[10]) || !isdigit((unsigned char)line[11]) ||
-        (line[12] != '\0' && line[12] != ' '))
-        return 0;
-    return (line[9] - '0') * 100 + (line[10] - '0') * 10 + (line[11] - '0');
 }
 
 //read the server response header; if it’s HTTP/1.1, we change it to 1.0; 
@@ -113,8 +103,8 @@ static void relay_response(int upstream, int client, bool head_request) {
     if (read_head(&input, &response) == HEAD_OK &&
         header_value(&response, "Transfer-Encoding") == NULL)
         status = response_status(response.buffer);
-    if (status < 200) { //server shouldn't send 1xx HTTP 1.0 status codes to the client.
-        send_error(client, "502 Bad Gateway");
+    if (status < HTTP_FINAL_STATUS_MIN) {
+        send_error(client, BAD_GATEWAY);
         return;
     }
 
@@ -124,12 +114,13 @@ static void relay_response(int upstream, int client, bool head_request) {
         response.buffer[12] = ' ';
         response.buffer[13] = '\0';
     }
-    bool has_body = !head_request && status != 204 && status != 205 && status != 304;
-    if (status == 205) {
+    bool has_body = !head_request && status != HTTP_NO_CONTENT &&
+                    status != HTTP_RESET_CONTENT && status != HTTP_NOT_MODIFIED;
+    if (status == HTTP_RESET_CONTENT) {
         response.has_length = true;
         response.length = 0;
     }
-    if (send_head(client, response.buffer, &response, NULL, proxy_via, status != 204) != 0)
+    if (send_head(client, response.buffer, &response, NULL, proxy_via, status != HTTP_NO_CONTENT) != 0)
         return;
     if (has_body)
         relay_body(&input, client, response.has_length, response.length);
@@ -147,9 +138,9 @@ static void serve_request(Input *input) {
         if (result == HEAD_LARGE)
             send_error(client, "431 Request Header Fields Too Large");
         else if (result == HEAD_IO && (errno == EAGAIN || errno == EWOULDBLOCK))
-            send_error(client, "408 Request Timeout");
+            send_error(client, REQUEST_TIMEOUT);
         else
-            send_error(client, "400 Bad Request");
+            send_error(client, BAD_REQUEST);
         return;
     }
 
@@ -165,24 +156,31 @@ static void serve_request(Input *input) {
              target.prefix_slash ? "/" : "", target.path);
     int upstream = connect_origin(&target);
     if (upstream < 0) {
-        send_error(client, "502 Bad Gateway");
+        send_error(client, BAD_GATEWAY);
         return;
     }
 
     if (send_head(upstream, line, &request, target.authority, proxy_via, true) != 0) {
-        send_error(client, "502 Bad Gateway");
+        send_error(client, BAD_GATEWAY);
     } else {
         enum relay_result body = relay_body(input, upstream, true, request.length);
         if (body == RELAY_OK)
             relay_response(upstream, client, strcmp(request.method, "HEAD") == 0);
         else if (body == RELAY_WRITE_ERROR)
-            send_error(client, "502 Bad Gateway");
+            send_error(client, BAD_GATEWAY);
         else if (errno == EAGAIN || errno == EWOULDBLOCK)
-            send_error(client, "408 Request Timeout");
+            send_error(client, REQUEST_TIMEOUT);
         else
-            send_error(client, "400 Bad Request");
+            send_error(client, BAD_REQUEST);
     }
     close(upstream);
+}
+
+static void release_worker_slot(void) {
+    pthread_mutex_lock(&workers_lock);
+    if (--active_threads == 0)
+        pthread_cond_signal(&workers_done);
+    pthread_mutex_unlock(&workers_lock);
 }
 
 static void *worker(void *argument) {
@@ -193,11 +191,12 @@ static void *worker(void *argument) {
         serve_request(&input);
     }
     close(client);
+    release_worker_slot();
     return NULL;
 }
 
 static int open_listener(const struct sockaddr_in *address) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return -1;
     if (bind(fd, (const struct sockaddr *)address, sizeof(*address)) == 0 &&
@@ -209,8 +208,25 @@ static int open_listener(const struct sockaddr_in *address) {
     return -1;
 }
 
+static int open_signal_fd(void) {
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    int error = pthread_sigmask(SIG_BLOCK, &signals, NULL);
+    if (error != 0) {
+        fprintf(stderr, "pthread_sigmask: %s\n", strerror(error));
+        return -1;
+    }
+
+    int fd = signalfd(-1, &signals, SFD_CLOEXEC);
+    if (fd < 0)
+        perror("signalfd");
+    return fd;
+}
+
 int main(int argc, char **argv) {
-    unsigned int port = argc > 1 ? parse_port(argv[1]) : DEFAULT_PORT;
+    unsigned int port = argc > 1 ? parse_port(argv[1]) : DEFAULT_LISTEN_PORT;
     const char *bind_ip = argc > 2 ? argv[2] : "127.0.0.1";
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port)};
     if (argc > 3 || port == 0 || inet_pton(AF_INET, bind_ip, &address.sin_addr) != 1) {
@@ -237,6 +253,12 @@ int main(int argc, char **argv) {
         close(listener);
         return EXIT_FAILURE;
     }
+    int signal_fd = open_signal_fd();
+    if (signal_fd < 0) {
+        pthread_attr_destroy(&attributes);
+        close(listener);
+        return EXIT_FAILURE;
+    }
 
     char hostname[HOST_NAME_MAX + 1];
     const char *name = gethostname(hostname, sizeof(hostname)) == 0 && hostname[0] != '\0'
@@ -245,17 +267,57 @@ int main(int argc, char **argv) {
     printf("HTTP proxy listening on %s:%u\n", bind_ip, port);
     fflush(stdout);
     
+    int status = EXIT_FAILURE;
+    struct pollfd events[] = {
+        {.fd = signal_fd, .events = POLLIN},
+        {.fd = listener, .events = POLLIN}
+    };
     for (;;) {
+        if (poll(events, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            perror("poll");
+            break;
+        }
+        if (events[0].revents & POLLIN) {
+            status = EXIT_SUCCESS;
+            break;
+        }
+        if ((events[0].revents | events[1].revents) & (POLLERR | POLLHUP | POLLNVAL)) {
+            fprintf(stderr, "Error waiting for a connection or shutdown signal\n");
+            break;
+        }
+        if (!(events[1].revents & POLLIN))
+            continue;
+
         int client = accept(listener, NULL, NULL);
         if (client < 0) {
-            if (errno == EINTR || errno == ECONNABORTED)
+            int accept_error = errno;
+            if (accept_error == EINTR || accept_error == ECONNABORTED ||
+                accept_error == EAGAIN || accept_error == EWOULDBLOCK)
                 continue;
             perror("accept");
+            if (accept_error == EMFILE || accept_error == ENFILE) {
+                //wait for a descriptor to become available, or for a shutdown signal
+                poll(events, 1, 1000);
+                continue;
+            }
             break;
+        }
+        pthread_mutex_lock(&workers_lock);
+        bool have_slot = active_threads < MAX_ACTIVE_THREADS;
+        if (have_slot)
+            ++active_threads;
+        pthread_mutex_unlock(&workers_lock);
+        if (!have_slot) {
+            send_error(client, SERVICE_UNAVAILABLE);
+            close(client);
+            continue;
         }
         int *argument = malloc(sizeof(*argument));
         if (argument == NULL) {
             close(client);
+            release_worker_slot();
             continue;
         }
         *argument = client;
@@ -265,10 +327,17 @@ int main(int argc, char **argv) {
             fprintf(stderr, "pthread_create: %s\n", strerror(error));
             close(client);
             free(argument);
+            release_worker_slot();
         }
     }
 
-    pthread_attr_destroy(&attributes);
     close(listener);
-    return EXIT_FAILURE;
+    close(signal_fd);
+    pthread_attr_destroy(&attributes);
+
+    pthread_mutex_lock(&workers_lock);
+    while (active_threads != 0)
+        pthread_cond_wait(&workers_done, &workers_lock);
+    pthread_mutex_unlock(&workers_lock);
+    return status;
 }

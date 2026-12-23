@@ -6,12 +6,16 @@
 
 #include "http.h"
 
-enum { DEFAULT_PORT = 80 };
+enum {
+    TARGET_HOST_CAPACITY = 256,
+    TARGET_PORT_CAPACITY = sizeof("65535"),
+    TARGET_AUTHORITY_CAPACITY = TARGET_HOST_CAPACITY + sizeof("[]:65535") - 1
+};
 
 typedef struct {
-    char authority[320];
-    char host[256];
-    char port[6];
+    char authority[TARGET_AUTHORITY_CAPACITY];
+    char host[TARGET_HOST_CAPACITY];
+    char port[TARGET_PORT_CAPACITY];
     const char *path;
     bool prefix_slash;
 } Target;

@@ -35,10 +35,13 @@ enum head_result { HEAD_OK, HEAD_EOF, HEAD_BAD, HEAD_LARGE, HEAD_IO };
 enum relay_result { RELAY_OK, RELAY_READ_ERROR, RELAY_WRITE_ERROR };
 
 enum head_result read_head(Input *input, Head *head);
+bool parse_request_line(Head *head, const char **uri, const char **version);
+int response_status(const char *line);
 const char *header_value(const Head *head, const char *name);
 bool list_contains(const char *list, const char *value);
 bool http_token(const char *text);
 int send_all(int fd, const void *data, size_t size);
+void send_error(int fd, const char *status);
 int send_head(int fd, const char *line, const Head *head, const char *host,
               const char *via, bool send_length);
 enum relay_result relay_body(Input *source, int destination, bool limited, uint64_t length);

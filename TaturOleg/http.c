@@ -75,6 +75,33 @@ bool http_token(const char *text) {
     return true;
 }
 
+//splits the request line in place and leaves all three parts in head->buffer
+bool parse_request_line(Head *head, const char **uri, const char **version) {
+    char *uri_start = strchr(head->buffer, ' ');
+    if (uri_start == NULL)
+        return false;
+    *uri_start++ = '\0';
+    char *version_start = strchr(uri_start, ' ');
+    if (version_start == NULL || !http_token(head->buffer))
+        return false;
+    *version_start++ = '\0';
+    head->method = head->buffer;
+    *uri = uri_start;
+    *version = version_start;
+    return true;
+}
+
+//returns the response status code, or zero for an invalid status line
+int response_status(const char *line) {
+    if (strlen(line) < 12 ||
+        (strncmp(line, "HTTP/1.0 ", 9) != 0 && strncmp(line, "HTTP/1.1 ", 9) != 0) ||
+        line[9] < '1' || line[9] > '5' ||
+        !isdigit((unsigned char)line[10]) || !isdigit((unsigned char)line[11]) ||
+        (line[12] != '\0' && line[12] != ' '))
+        return 0;
+    return (line[9] - '0') * 100 + (line[10] - '0') * 10 + (line[11] - '0');
+}
+
 //checks the validity of the Content-length field value
 static bool parse_length(const char *text, uint64_t *length) {
     if (*text == '\0')
@@ -200,6 +227,15 @@ int send_all(int fd, const void *data, size_t size) {
         buffer += sent;
     }
     return 0;
+}
+
+void send_error(int fd, const char *status) {
+    char response[192];
+    int length = snprintf(response, sizeof(response),
+                          "HTTP/1.0 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                          status);
+    if (length > 0 && (size_t)length < sizeof(response))
+        send_all(fd, response, (size_t)length);
 }
 
 //builds and sends the outgoing start line and header fields,

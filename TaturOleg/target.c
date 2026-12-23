@@ -8,9 +8,11 @@
 #include <string.h>
 #include <strings.h>
 
+enum { DEFAULT_HTTP_PORT = 80 };
+
 uint16_t parse_port(const char *text) {
     size_t digits = strspn(text, "0123456789");
-    if (digits == 0 || digits > 5 || text[digits] != '\0')
+    if (digits == 0 || digits >= TARGET_PORT_CAPACITY || text[digits] != '\0')
         return 0;
     unsigned long value = strtoul(text, NULL, 10);
     return value <= UINT16_MAX ? (uint16_t)value : 0;
@@ -49,7 +51,7 @@ static bool parse_authority(Target *target) {
         }
     }
 
-    uint16_t port = DEFAULT_PORT;
+    uint16_t port = DEFAULT_HTTP_PORT;
     if (*suffix == ':')
         port = parse_port(suffix + 1);
     else if (*suffix != '\0')
