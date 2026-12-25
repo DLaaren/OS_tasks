@@ -127,7 +127,7 @@ static int parse_target(const char *target, size_t target_len, struct http_reque
     return -1;
 }
 
-static const char *skip_ows(const char *p, const char *end) {
+static const char *skip_optional_whitespace(const char *p, const char *end) {
     while (p < end && (*p == ' ' || *p == '\t')) {
         p++;
     }
@@ -220,7 +220,7 @@ int http_parse_request(const char *raw, size_t header_len, struct http_request *
         }
 
         if (req->host[0] == '\0' && header_matches(cur, len, HTTP_HOST_HDR)) {
-            const char *val = skip_ows(cur + strlen(HTTP_HOST_HDR), next);
+            const char *val = skip_optional_whitespace(cur + strlen(HTTP_HOST_HDR), next);
             size_t val_len = (size_t)(next - val);
             while (val_len > 0 && (val[val_len - 1] == ' ' || val[val_len - 1] == '\t')) {
                 val_len--;
@@ -231,11 +231,11 @@ int http_parse_request(const char *raw, size_t header_len, struct http_request *
                 return HTTP_PARSE_ERROR;
             }
         } else if (header_matches(cur, len, HTTP_CONTENT_LEN_HDR)) {
-            const char *val = skip_ows(cur + strlen(HTTP_CONTENT_LEN_HDR), next);
+            const char *val = skip_optional_whitespace(cur + strlen(HTTP_CONTENT_LEN_HDR), next);
             if (parse_content_length(val, (size_t)(next - val), &req->content_length) != 0) {
                 return HTTP_PARSE_ERROR;
             }
-            req->has_content_length = 1;
+            req->has_content_length = true;
         }
 
         cur = next + strlen(HTTP_LINE_END);
@@ -335,7 +335,21 @@ int http_build_request(const struct http_request *req,
     return 0;
 }
 
-void http_send_error(int client_fd, int status_code, const char *reason) {
+static const char *http_status_reason(int status_code) {
+    switch (status_code) {
+        case HTTP_STATUS_BAD_REQUEST:
+            return "Bad Request";
+        case HTTP_STATUS_NOT_IMPLEMENTED:
+            return "Not Implemented";
+        case HTTP_STATUS_BAD_GATEWAY:
+            return "Bad Gateway";
+        default:
+            return "Error";
+    }
+}
+
+void http_send_error(int client_fd, int status_code) {
+    const char *reason = http_status_reason(status_code);
     char buf[HTTP_ERROR_BUF_SIZE];
     int body_len = snprintf(NULL, 0, "%d %s\n", status_code, reason);
     int len;
