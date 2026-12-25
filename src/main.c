@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +87,9 @@ int main(int argc, char *argv[]) {
     }
     if (pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) != 0) {
         perror("pthread_attr_setdetachstate");
-        pthread_attr_destroy(&attr);
+        if (pthread_attr_destroy(&attr) != 0) {
+            perror("pthread_attr_destroy");
+        }
         close(listen_fd);
         return EXIT_FAILURE;
     }
@@ -96,7 +99,6 @@ int main(int argc, char *argv[]) {
 
     while (g_running) {
         int client_fd = accept(listen_fd, NULL, NULL);
-        int *fd_arg;
         pthread_t tid;
         int err;
 
@@ -108,23 +110,16 @@ int main(int argc, char *argv[]) {
             continue;
         }
 
-        fd_arg = malloc(sizeof(*fd_arg));
-        if (fd_arg == NULL) {
-            perror("malloc");
-            close(client_fd);
-            continue;
-        }
-        *fd_arg = client_fd;
-
-        err = pthread_create(&tid, &attr, client_thread, fd_arg);
+        err = pthread_create(&tid, &attr, client_thread, (void *)(intptr_t)client_fd);
         if (err != 0) {
             fprintf(stderr, "pthread_create: %s\n", strerror(err));
-            free(fd_arg);
             close(client_fd);
         }
     }
 
-    pthread_attr_destroy(&attr);
+    if (pthread_attr_destroy(&attr) != 0) {
+        perror("pthread_attr_destroy");
+    }
     close(listen_fd);
     printf("\nProxy stopped.\n");
     return EXIT_SUCCESS;
