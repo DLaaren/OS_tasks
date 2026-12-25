@@ -16,6 +16,8 @@
 #define MAX_THREADS 100
 #define DEFAULT_PORT 80
 #define REQUEST_BUFFER_SIZE 32768
+#define HTTP_BAD_GATEWAY 502
+#define HTTP_BAD_GATEWAY_REASON "Bad Gateway"
 
 static atomic_int active_threads = 0;
 
@@ -308,18 +310,18 @@ static void forward_get(
 
     int remote_fd = connect_to_server(destination);
     if (remote_fd == -1) {
-        send_http_error(client_fd, 502, "Bad Gateway");
+        send_http_error(client_fd, HTTP_BAD_GATEWAY, HTTP_BAD_GATEWAY_REASON);
         return;
     }
 
     if (set_socket_timeouts(remote_fd, 60) == -1) {
-        send_http_error(client_fd, 502, "Bad Gateway");
+        send_http_error(client_fd, HTTP_BAD_GATEWAY, HTTP_BAD_GATEWAY_REASON);
         close(remote_fd);
         return;
     }
 
     if (send_all(remote_fd, request, (size_t)request_length) == -1) {
-        send_http_error(client_fd, 502, "Bad Gateway");
+        send_http_error(client_fd, HTTP_BAD_GATEWAY, HTTP_BAD_GATEWAY_REASON);
         close(remote_fd);
         return;
     }
@@ -347,7 +349,7 @@ static void forward_get(
                 if (timed_out) {
                     send_http_error(client_fd, 504, "Gateway Timeout");
                 } else {
-                    send_http_error(client_fd, 502, "Bad Gateway");
+                    send_http_error(client_fd, HTTP_BAD_GATEWAY, HTTP_BAD_GATEWAY_REASON);
                 }
             }
 
@@ -356,7 +358,7 @@ static void forward_get(
 
         if (received == 0) {
             if (!response_started) {
-                send_http_error(client_fd, 502, "Bad Gateway");
+                send_http_error(client_fd, HTTP_BAD_GATEWAY, HTTP_BAD_GATEWAY_REASON);
             }
             break;
         }
