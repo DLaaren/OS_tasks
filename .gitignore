@@ -12,3 +12,6 @@ vgcore.*
 # Build leftovers
 *.d
 .deps/
+/proxy/http-proxy
+/proxy/results/
+/proxy/200mb.dat*
