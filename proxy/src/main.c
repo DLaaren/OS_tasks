@@ -11,6 +11,7 @@
 #include <netdb.h>
 #include <sys/time.h>
 #include <stdatomic.h>
+#include <stdint.h>
 
 #define MAX_THREADS 100
 
@@ -370,8 +371,7 @@ static void forward_get(
 
 static void *handle_client(void *argument)
 {
-    int client_fd = *(int *)argument;
-    free(argument);
+    int client_fd = (int)(intptr_t)argument;
 
     if (set_socket_timeouts(client_fd, 10) == -1) {
         close(client_fd);
@@ -596,27 +596,17 @@ int main(int argc, char **argv)
             continue;
         }
 
-        int *client_argument = malloc(sizeof(*client_argument));
-        if (client_argument == NULL) {
-            perror("malloc");
-            close(client_fd);
-            continue;
-        }
-
-        *client_argument = client_fd;
-
         pthread_t thread;
 
         atomic_fetch_add(&active_threads, 1);
 
         error = pthread_create(
             &thread, &thread_attributes,
-            handle_client, client_argument
+            handle_client, (void *)(intptr_t)client_fd
         );
 
         if (error != 0) {
             fprintf(stderr, "pthread_create: %s\n", strerror(error));
-            free(client_argument);
             close(client_fd);
 
             atomic_fetch_sub(&active_threads, 1);
