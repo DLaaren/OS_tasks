@@ -14,6 +14,8 @@
 #include <stdint.h>
 
 #define MAX_THREADS 100
+#define DEFAULT_PORT 80
+#define REQUEST_BUFFER_SIZE 32768
 
 static atomic_int active_threads = 0;
 
@@ -380,27 +382,32 @@ static void *handle_client(void *argument)
     }
 
     /* Ограничиваем размер заголовков и их количество. */
-    char buffer[32768];
+    char *buffer = malloc(REQUEST_BUFFER_SIZE);
+
+    if (buffer == NULL) {
+        perror("malloc");
+        close(client_fd);
+        atomic_fetch_sub(&active_threads, 1);
+        return NULL;
+    }
     size_t used = 0;
 
-    const char *method = NULL;
-    const char *target = NULL;
-    size_t method_length = 0;
-    size_t target_length = 0;
-    int minor_version = 0;
+    const char *method;
+    const char *target;
+    size_t method_length;
+    size_t target_length;
+    int minor_version;
 
     struct phr_header headers[100];
 
     for (;;) {
-        if (used == sizeof(buffer)) {
+        if (used == REQUEST_BUFFER_SIZE) {
             fprintf(stderr, "Request headers are too large\n");
             send_http_error(client_fd, 431, "Request Header Fields Too Large");
             break;
         }
 
-        ssize_t received = recv(
-            client_fd, buffer + used, sizeof(buffer) - used, 0
-        );
+        ssize_t received = recv(client_fd, buffer + used, REQUEST_BUFFER_SIZE - used, 0);
 
         if (received == -1) {
             if (errno == EINTR) {
@@ -499,6 +506,7 @@ static void *handle_client(void *argument)
         break;
     }
 
+    free(buffer);
     close(client_fd);
     atomic_fetch_sub(&active_threads, 1);
     return NULL;
@@ -506,7 +514,7 @@ static void *handle_client(void *argument)
 
 int main(int argc, char **argv)
 {
-    int port = 80;
+    int port = DEFAULT_PORT;
 
     if (argc > 2) {
         fprintf(stderr, "Usage: %s [port]\n", argv[0]);
