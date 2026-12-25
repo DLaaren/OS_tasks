@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -187,7 +188,7 @@ static void relay_response(int server_fd, int client_fd) {
 }
 
 void *client_thread(void *arg) {
-    int client_fd = *(int *)arg;
+    int client_fd = (int)(intptr_t)arg;
     int server_fd = -1;
     char req_buf[HTTP_REQUEST_BUF_SIZE];
     char out_buf[HTTP_REQUEST_BUF_SIZE];
@@ -197,8 +198,6 @@ void *client_thread(void *arg) {
     struct http_request req;
     int parse_res;
 
-    free(arg);
-
     if (read_request_headers(client_fd, req_buf, sizeof(req_buf),
                              &total_read, &header_len) != 0) {
         close(client_fd);
@@ -207,25 +206,25 @@ void *client_thread(void *arg) {
 
     parse_res = http_parse_request(req_buf, header_len, &req);
     if (parse_res == HTTP_PARSE_UNSUPPORTED) {
-        http_send_error(client_fd, HTTP_STATUS_NOT_IMPLEMENTED, "Not Implemented");
+        http_send_error(client_fd, HTTP_STATUS_NOT_IMPLEMENTED);
         close(client_fd);
         return NULL;
     }
     if (parse_res != HTTP_PARSE_OK) {
-        http_send_error(client_fd, HTTP_STATUS_BAD_REQUEST, "Bad Request");
+        http_send_error(client_fd, HTTP_STATUS_BAD_REQUEST);
         close(client_fd);
         return NULL;
     }
 
     if (http_build_request(&req, req_buf, header_len, out_buf, sizeof(out_buf), &out_len) != 0) {
-        http_send_error(client_fd, HTTP_STATUS_BAD_REQUEST, "Bad Request");
+        http_send_error(client_fd, HTTP_STATUS_BAD_REQUEST);
         close(client_fd);
         return NULL;
     }
 
     server_fd = connect_to_server(req.host, req.port);
     if (server_fd < 0) {
-        http_send_error(client_fd, HTTP_STATUS_BAD_GATEWAY, "Bad Gateway");
+        http_send_error(client_fd, HTTP_STATUS_BAD_GATEWAY);
         close(client_fd);
         return NULL;
     }
