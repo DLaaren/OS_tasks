@@ -1,6 +1,7 @@
 #ifndef HTTP_H
 #define HTTP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #define HTTP_DEFAULT_PORT      "80"
@@ -30,7 +31,7 @@ struct http_request {
     char host[HTTP_MAX_HOST_LEN];
     char port[HTTP_MAX_PORT_LEN];
     char path[HTTP_MAX_PATH_LEN];
-    int has_content_length;
+    bool has_content_length;
     size_t content_length;
 };
 
@@ -41,6 +42,6 @@ int http_build_request(const struct http_request *req,
                        char *out,
                        size_t out_size,
                        size_t *out_len);
-void http_send_error(int client_fd, int status_code, const char *reason);
+void http_send_error(int client_fd, int status_code);
 
 #endif /* HTTP_H */
