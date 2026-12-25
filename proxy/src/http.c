@@ -86,7 +86,7 @@ void forward_get(
         return;
     }
 
-    if (set_socket_timeouts(remote_fd, 60) == -1) {
+    if (set_socket_timeouts(remote_fd, 120) == -1) {
         send_http_error(client_fd, HTTP_BAD_GATEWAY, HTTP_BAD_GATEWAY_REASON);
         close(remote_fd);
         free(request);
