@@ -566,13 +566,15 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    error = pthread_attr_setdetachstate(
-        &thread_attributes, PTHREAD_CREATE_DETACHED
-    );
+    error = pthread_attr_setdetachstate(&thread_attributes, PTHREAD_CREATE_DETACHED);
     if (error != 0) {
-        fprintf(stderr, "pthread_attr_setdetachstate: %s\n",
-                strerror(error));
-        pthread_attr_destroy(&thread_attributes);
+        fprintf(stderr, "pthread_attr_setdetachstate: %s\n", strerror(error));
+
+        error = pthread_attr_destroy(&thread_attributes);
+        if (error != 0) {
+            fprintf(stderr, "pthread_attr_destroy: %s\n", strerror(error));
+        }
+
         close(server_fd);
         return EXIT_FAILURE;
     }
@@ -586,7 +588,13 @@ int main(int argc, char **argv)
             }
 
             perror("accept");
-            pthread_attr_destroy(&thread_attributes);
+
+            error = pthread_attr_destroy(&thread_attributes);
+            if (error != 0) {
+                fprintf(stderr, "pthread_attr_destroy: %s\n",
+                strerror(error));
+            }
+
             close(server_fd);
             pthread_exit(NULL);
         }
