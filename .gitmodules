@@ -1,0 +1,3 @@
+[submodule "proxy/vendor/picohttpparser"]
+	path = proxy/vendor/picohttpparser
+	url = https://github.com/h2o/picohttpparser.git

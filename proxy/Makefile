@@ -1,7 +1,7 @@
-CC = gcc
-CPPFLAGS = -D_POSIX_C_SOURCE=200809L -Ivendor/picohttpparser
-CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -g
-LDLIBS = -pthread
+CC ?= gcc
+CPPFLAGS ?= -D_POSIX_C_SOURCE=200809L -Ivendor/picohttpparser
+CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -g
+LDLIBS ?= -pthread
 
 TARGET = http-proxy
 SOURCES = $(wildcard src/*.c) vendor/picohttpparser/picohttpparser.c
