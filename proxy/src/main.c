@@ -10,6 +10,11 @@
 #include "picohttpparser.h"
 #include <netdb.h>
 #include <sys/time.h>
+#include <stdatomic.h>
+
+#define MAX_THREADS 100
+
+static atomic_int active_threads = 0;
 
 static int parse_port(const char *text)
 {
@@ -370,6 +375,7 @@ static void *handle_client(void *argument)
 
     if (set_socket_timeouts(client_fd, 10) == -1) {
         close(client_fd);
+        atomic_fetch_sub(&active_threads, 1);
         return NULL;
     }
 
@@ -494,6 +500,7 @@ static void *handle_client(void *argument)
     }
 
     close(client_fd);
+    atomic_fetch_sub(&active_threads, 1);
     return NULL;
 }
 
@@ -581,7 +588,12 @@ int main(int argc, char **argv)
             perror("accept");
             pthread_attr_destroy(&thread_attributes);
             close(server_fd);
-            return EXIT_FAILURE;
+            pthread_exit(NULL);
+        }
+
+        if (atomic_load(&active_threads) >= MAX_THREADS) {
+            close(client_fd);
+            continue;
         }
 
         int *client_argument = malloc(sizeof(*client_argument));
@@ -594,6 +606,9 @@ int main(int argc, char **argv)
         *client_argument = client_fd;
 
         pthread_t thread;
+
+        atomic_fetch_add(&active_threads, 1);
+
         error = pthread_create(
             &thread, &thread_attributes,
             handle_client, client_argument
@@ -603,6 +618,9 @@ int main(int argc, char **argv)
             fprintf(stderr, "pthread_create: %s\n", strerror(error));
             free(client_argument);
             close(client_fd);
+
+            atomic_fetch_sub(&active_threads, 1);
+
             continue;
         }
 
