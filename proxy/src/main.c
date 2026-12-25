@@ -16,6 +16,7 @@
 #define MAX_THREADS 100
 #define DEFAULT_PORT 80
 #define REQUEST_BUFFER_SIZE 32768
+#define OUTGOING_REQUEST_SIZE 16384
 #define HTTP_BAD_GATEWAY 502
 #define HTTP_BAD_GATEWAY_REASON "Bad Gateway"
 
@@ -38,7 +39,7 @@ static int parse_port(const char *text)
 
 struct destination {
     char host[256];
-    char port[6];
+    char port[8];
     char path[8192];
 };
 
@@ -290,10 +291,15 @@ static void forward_get(
     const struct destination *destination
 )
 {
-    char request[16384];
+    char *request = malloc(OUTGOING_REQUEST_SIZE);
+
+    if (request == NULL) {
+        perror("malloc");
+        return;
+    }
 
     int request_length = snprintf(
-        request, sizeof(request),
+        request, OUTGOING_REQUEST_SIZE,
         "GET %s HTTP/1.0\r\n"
         "Host: %s:%s\r\n"
         "Connection: close\r\n"
@@ -303,7 +309,7 @@ static void forward_get(
         destination->port
     );
 
-    if (request_length < 0 || (size_t)request_length >= sizeof(request)) {
+    if (request_length < 0 || (size_t)request_length >= OUTGOING_REQUEST_SIZE) {
         fprintf(stderr, "Outgoing request is too large\n");
         return;
     }
